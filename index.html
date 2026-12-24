@@ -501,7 +501,7 @@
         });
     }
 
-    const timetableFiles = ['fahrplanS2026.json', 'fahrplanW2025.json'];
+    const timetableFiles = ['fahrplanW2026.json', 'fahrplanS2026.json', 'fahrplanW2025.json'];
     let loadedTimetables = [];
 
     async function init() {
@@ -516,7 +516,13 @@
                     if (res.ok) {
                         const data = await res.json();
                         const match = file.match(/fahrplan([SW])(\d{4})\.json/i);
-                        const prefix = match ? (match[1].toUpperCase() === 'S' ? "Sommer " : "Winter ") + match[2] : "Fahrplan";
+                        let prefix = "Fahrplan";
+                        if (match) {
+                            const year = parseInt(match[2], 10);
+                            prefix = match[1].toUpperCase() === 'S'
+                                ? `Sommer ${year}`
+                                : `Winter ${year}/${year + 1}`;
+                        }
                         data._filename = file;
                         data._prefix = prefix;
                         loadedTimetables.push(data);
@@ -690,8 +696,19 @@
             initGeolocation();
             loadHelp();
             if (loadedTimetables.length > 0) {
-                 applyTimetable(loadedTimetables[0]);
-             }
+                const today = new Date();
+                today.setHours(0, 0, 0, 0);
+                let defaultIdx = loadedTimetables.findIndex(t => {
+                    const [sStr, eStr] = (t.validity || '').split('-');
+                    if (!sStr || !eStr) return false;
+                    const s = parseDateGerman(sStr);
+                    const e = parseDateGerman(eStr);
+                    return today >= s && today <= e;
+                });
+                if (defaultIdx === -1) defaultIdx = 0;
+                selector.value = String(defaultIdx);
+                applyTimetable(loadedTimetables[defaultIdx]);
+            }
              
              // ZWL Scroll-Überwachung
              const zwlScrollContainer = document.getElementById('zwl-container');
@@ -1120,7 +1137,47 @@
         card.appendChild(cardBody);
         container.appendChild(card);
         
+        const f = fahrplanData.fares || {};
+        const fmtEur = (n) => n.toFixed(2).replace('.', ',');
         let isSummer = fahrplanData.validity.includes("28.03.2026");
+        const z2Single = f.zone2?.single ?? 9.00;
+        const z2Return = f.zone2?.return ?? 13.00;
+        const z3Single = f.zone3?.single ?? (isSummer ? 13.00 : 12.50);
+        const z3Return = f.zone3?.return ?? (isSummer ? 19.00 : 18.50);
+        const c2Single = f.zone2?.child?.single ?? 7.50;
+        const c2Return = f.zone2?.child?.return ?? 10.50;
+        const c3Single = f.zone3?.child?.single ?? (z3Single >= 13 ? 11.00 : 10.50);
+        const c3Return = f.zone3?.child?.return ?? (z3Return >= 19 ? 15.00 : 14.50);
+        const fam2Single = f.zone2?.family?.single ?? 21.00;
+        const fam2Return = f.zone2?.family?.return ?? 31.00;
+        const fam3Single = f.zone3?.family?.single ?? (z3Single >= 13 ? 29.00 : 28.00);
+        const fam3Return = f.zone3?.family?.return ?? (z3Return >= 19 ? 44.00 : 43.00);
+        const grp2Single = f.zone2?.group?.single ?? 9.00;
+        const grp2Return = f.zone2?.group?.return ?? 13.00;
+        const grp3Single = f.zone3?.group?.single ?? (z3Single >= 13 ? 11.50 : 11.00);
+        const grp3Return = f.zone3?.group?.return ?? (z3Return >= 19 ? 16.50 : 16.00);
+        const gch2Single = f.zone2?.groupChild?.single ?? 7.50;
+        const gch2Return = f.zone2?.groupChild?.return ?? 10.50;
+        const gch3Single = f.zone3?.groupChild?.single ?? (z3Single >= 13 ? 8.50 : 8.00);
+        const gch3Return = f.zone3?.groupChild?.return ?? 11.00;
+        const shortFare = f.short ?? (isSummer ? 7.00 : 6.50);
+        const passRow = f.weekly
+            ? `<tr style="border-bottom: 1px solid #eee;">
+                    <td style="padding: 8px; text-align: left; font-weight: bold;">Wochenkarte</td>
+                    <td colspan="4" style="padding: 8px; border-left: 1px solid #ccc; text-align: center;">Erw. ${fmtEur(f.weekly.adult)} € &nbsp;|&nbsp; ermäßigt ${fmtEur(f.weekly.reduced)} €</td>
+                </tr>`
+            : `<tr style="border-bottom: 1px solid #eee;">
+                    <td style="padding: 8px; text-align: left; font-weight: bold;">Zehnerkarte</td>
+                    <td colspan="2" style="padding: 8px; border-left: 1px solid #ccc; text-align: center;">65,00</td>
+                    <td colspan="2" style="padding: 8px; border-left: 1px solid #ccc; text-align: center;">90,00</td>
+                </tr>`;
+        const extraLines = [
+            `<p><strong>Kurzstrecke einfache Fahrt:</strong> ${fmtEur(shortFare)} €</p>`,
+            f.dog ? `<p><strong>Hund:</strong> einfach ${fmtEur(f.dog.single)} € &nbsp;|&nbsp; Hin- und Rückfahrt ${fmtEur(f.dog.return)} €</p>` : '',
+            f.bike ? `<p><strong>Fahrrad:</strong> einfach ${fmtEur(f.bike.single)} € &nbsp;|&nbsp; Hin- &amp; Rück ${fmtEur(f.bike.return)} €</p>` : '',
+            f.ebike ? `<p><strong>Pedelec / E-Bike:</strong> einfach ${fmtEur(f.ebike.single)} € &nbsp;|&nbsp; Hin- &amp; Rückfahrt ${fmtEur(f.ebike.return)} €</p>` : '',
+            f.weekly ? `<p style="margin-top: 0.5rem;"><em>Fahrtunterbrechung am Geltungstag möglich.</em><br><strong>Keine</strong> Preisermäßigung bei Vorlage der Kur-/Gästekarte.</p>` : ''
+        ].filter(Boolean).join('');
         
         let tHTML = `
             <h3 style="margin-top:0; color:var(--primary);">Tarifzonen</h3>
@@ -1142,37 +1199,33 @@
                 </tr>
                 <tr style="border-bottom: 1px solid #eee; background: rgba(0,0,0,0.02);">
                     <td style="padding: 8px; text-align: left; font-weight: bold;">Erwachsene</td>
-                    <td style="padding: 8px; border-left: 1px solid #ccc;">9,00</td><td style="padding: 8px;">13,00</td>
-                    <td style="padding: 8px; border-left: 1px solid #ccc;">${isSummer ? '13,00' : '12,50'}</td><td style="padding: 8px;">${isSummer ? '19,00' : '18,50'}</td>
+                    <td style="padding: 8px; border-left: 1px solid #ccc;">${fmtEur(z2Single)}</td><td style="padding: 8px;">${fmtEur(z2Return)}</td>
+                    <td style="padding: 8px; border-left: 1px solid #ccc;">${fmtEur(z3Single)}</td><td style="padding: 8px;">${fmtEur(z3Return)}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #eee;">
                     <td style="padding: 8px; text-align: left; font-weight: bold;">Kind (6-14 Jahre)</td>
-                    <td style="padding: 8px; border-left: 1px solid #ccc;">7,50</td><td style="padding: 8px;">10,50</td>
-                    <td style="padding: 8px; border-left: 1px solid #ccc;">${isSummer ? '11,00' : '10,50'}</td><td style="padding: 8px;">${isSummer ? '15,00' : '14,50'}</td>
+                    <td style="padding: 8px; border-left: 1px solid #ccc;">${fmtEur(c2Single)}</td><td style="padding: 8px;">${fmtEur(c2Return)}</td>
+                    <td style="padding: 8px; border-left: 1px solid #ccc;">${fmtEur(c3Single)}</td><td style="padding: 8px;">${fmtEur(c3Return)}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #eee; background: rgba(0,0,0,0.02);">
                     <td style="padding: 8px; text-align: left; font-weight: bold;">Familie <span style="font-weight: normal; font-size: 0.75rem;"><br>(2 Erwachsene + max. 3 Kinder)</span></td>
-                    <td style="padding: 8px; border-left: 1px solid #ccc;">21,00</td><td style="padding: 8px;">31,00</td>
-                    <td style="padding: 8px; border-left: 1px solid #ccc;">${isSummer ? '29,00' : '28,00'}</td><td style="padding: 8px;">${isSummer ? '44,00' : '43,00'}</td>
+                    <td style="padding: 8px; border-left: 1px solid #ccc;">${fmtEur(fam2Single)}</td><td style="padding: 8px;">${fmtEur(fam2Return)}</td>
+                    <td style="padding: 8px; border-left: 1px solid #ccc;">${fmtEur(fam3Single)}</td><td style="padding: 8px;">${fmtEur(fam3Return)}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #eee;">
                     <td style="padding: 8px; text-align: left; font-weight: bold;">Gruppe ab 15 Personen</td>
-                    <td style="padding: 8px; border-left: 1px solid #ccc;">9,00</td><td style="padding: 8px;">13,00</td>
-                    <td style="padding: 8px; border-left: 1px solid #ccc;">${isSummer ? '11,50' : '11,00'}</td><td style="padding: 8px;">${isSummer ? '16,50' : '16,00'}</td>
+                    <td style="padding: 8px; border-left: 1px solid #ccc;">${fmtEur(grp2Single)}</td><td style="padding: 8px;">${fmtEur(grp2Return)}</td>
+                    <td style="padding: 8px; border-left: 1px solid #ccc;">${fmtEur(grp3Single)}</td><td style="padding: 8px;">${fmtEur(grp3Return)}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #eee; background: rgba(0,0,0,0.02);">
                     <td style="padding: 8px; text-align: left; font-weight: bold;">Kinder ab 15 Personen</td>
-                    <td style="padding: 8px; border-left: 1px solid #ccc;">7,50</td><td style="padding: 8px;">10,50</td>
-                    <td style="padding: 8px; border-left: 1px solid #ccc;">${isSummer ? '8,50' : '8,00'}</td><td style="padding: 8px;">11,00</td>
+                    <td style="padding: 8px; border-left: 1px solid #ccc;">${fmtEur(gch2Single)}</td><td style="padding: 8px;">${fmtEur(gch2Return)}</td>
+                    <td style="padding: 8px; border-left: 1px solid #ccc;">${fmtEur(gch3Single)}</td><td style="padding: 8px;">${fmtEur(gch3Return)}</td>
                 </tr>
-                <tr style="border-bottom: 1px solid #eee;">
-                    <td style="padding: 8px; text-align: left; font-weight: bold;">Zehnerkarte</td>
-                    <td colspan="2" style="padding: 8px; border-left: 1px solid #ccc; text-align: center;">65,00</td>
-                    <td colspan="2" style="padding: 8px; border-left: 1px solid #ccc; text-align: center;">90,00</td>
-                </tr>
+                ${passRow}
             </table>
-            <div style="margin-top: 1rem; font-size: 0.85rem; color: #555;">
-                <p><strong>Kurzstrecke einfache Fahrt:</strong> ${isSummer ? '7,00 €' : '6,50 €'}</p>
+            <div style="margin-top: 1rem; font-size: 0.85rem; color: #555; line-height: 1.5;">
+                ${extraLines}
             </div>
         `;
         document.getElementById('fares-content').innerHTML = tHTML;
@@ -1670,16 +1723,22 @@
     function isTrainRunningToday(restriction, simDate) {
         if (!restriction) return true;
         const day = simDate.getDay(); 
+        const m = simDate.getMonth() + 1;
+        const d = simDate.getDate();
+        const y = simDate.getFullYear();
         if (restriction === 'A') {
-            // Montag - Freitag, und NICHT an Feiertagen!
+            // Montag - Freitag, und NICHT an Feiertagen (sowie 24.12./31.12. falls im Fahrplan angegeben)
             const isWeekday = (day >= 1 && day <= 5);
             if (!isWeekday) return false;
+            const resA = fahrplanData && fahrplanData.restrictions ? (fahrplanData.restrictions.A || '') : '';
+            if (resA.includes('24.12.') && m === 12 && d === 24) return false;
+            if (resA.includes('31.12.') && m === 12 && d === 31) return false;
             return !isHoliday(simDate);
         }
         if (restriction === 'Z') {
-            const m = simDate.getMonth() + 1;
-            const d = simDate.getDate();
-            const y = simDate.getFullYear();
+            if (fahrplanData && fahrplanData._filename === 'fahrplanW2026.json') {
+                return (y === 2026 && m === 12 && d >= 28) || (y === 2027 && m === 1 && d <= 2);
+            }
             if (y === 2025 && m === 11 && (d === 29 || d === 30)) return true;
             if (y === 2025 && m === 12 && (d === 6 || d === 7)) return true;
             if ((y === 2025 && m === 12 && d >= 28) || (y === 2026 && m === 1 && d <= 3)) return true;
