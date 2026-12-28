@@ -163,6 +163,7 @@
             box-shadow: 1px 1px 3px rgba(0,0,0,0.3);
             vertical-align: text-bottom;
             line-height: 1.2;
+            cursor: default;
         }
 
         /* Sub-Tabs */
@@ -1132,7 +1133,7 @@
                             <h4 style="font-size: 0.85rem; color: #666; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 0.5rem;">Verkehrshinweise</h4>
                             <div style="display: flex; flex-wrap: wrap; gap: 1rem;">`;
                 for (const [key, val] of Object.entries(fahrplanData.restrictions)) {
-                    html += `<div style="font-size: 0.9rem; color: #444;"><span class="restriction-tag">${key}</span> ${val}</div>`;
+                    html += `<div style="font-size: 0.9rem; color: #444;"><span class="restriction-tag" title="${val.replace(/"/g, '&quot;')}">${key}</span> ${val}</div>`;
                 }
                 html += `</div></div>`;
             }
@@ -2218,7 +2219,7 @@
         html += `<div>${dir.from} ${startTimeStr} - ${dir.to} ${endTimeStr}</div>`;
         if (train.restriction) {
             const restrictionText = fahrplanData.restrictions ? (fahrplanData.restrictions[train.restriction] || "") : "";
-            html += `<div style="margin-top: 4px;"><span style="background: var(--primary); color: white; padding: 1px 4px; border-radius: 3px; font-size: 10px; font-weight: bold;">${train.restriction}</span> ${restrictionText}</div>`;
+            html += `<div style="margin-top: 4px;"><span class="restriction-tag" title="${restrictionText.replace(/"/g, '&quot;')}" style="margin-left: 0; font-size: 10px; padding: 1px 4px;">${train.restriction}</span> ${restrictionText}</div>`;
         }
         
         zwlTooltip.innerHTML = html;
@@ -3073,11 +3074,34 @@
                 let rY = l.y - 10;
                 
                 const rGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
+                rGroup.setAttribute("pointer-events", "all");
+                rGroup.style.cursor = "default";
                 if (l.isPast) rGroup.setAttribute("opacity", "0.4");
                 
-                const rTitle = document.createElementNS("http://www.w3.org/2000/svg", "title");
-                rTitle.textContent = fahrplanData.restrictions ? (fahrplanData.restrictions[l.restriction] || "") : "";
-                rGroup.appendChild(rTitle);
+                const rDesc = fahrplanData.restrictions ? (fahrplanData.restrictions[l.restriction] || "") : "";
+
+                rGroup.addEventListener("mouseover", (e) => {
+                    if (!zwlTooltip) {
+                        zwlTooltip = document.createElement('div');
+                        zwlTooltip.style.position = 'absolute';
+                        zwlTooltip.style.background = 'rgba(20, 20, 20, 0.95)';
+                        zwlTooltip.style.color = '#fff';
+                        zwlTooltip.style.padding = '8px 12px';
+                        zwlTooltip.style.borderRadius = '6px';
+                        zwlTooltip.style.fontSize = '12px';
+                        zwlTooltip.style.pointerEvents = 'none';
+                        zwlTooltip.style.boxShadow = '0 4px 10px rgba(0,0,0,0.3)';
+                        zwlTooltip.style.zIndex = '2000';
+                        zwlTooltip.style.fontFamily = 'inherit';
+                        zwlTooltip.style.border = '1px solid rgba(255,255,255,0.1)';
+                        document.body.appendChild(zwlTooltip);
+                    }
+                    zwlTooltip.innerHTML = `<span class="restriction-tag" style="margin-left: 0; font-size: 10px; padding: 1px 5px; margin-right: 6px;">${l.restriction}</span>${rDesc}`;
+                    zwlTooltip.style.display = 'block';
+                    moveZWLTooltip(e);
+                });
+                rGroup.addEventListener("mousemove", moveZWLTooltip);
+                rGroup.addEventListener("mouseout", hideZWLTooltip);
                 
                 const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
                 bg.setAttribute("x", rX);
@@ -3463,6 +3487,9 @@
         });
         
         html += `</table>`;
+        if (train.restriction && desc) {
+            html += `<div style="margin-top: 6px; padding-top: 5px; border-top: 1px solid #eee; font-size: 11px; color: #555; line-height: 1.35;"><span class="restriction-tag" style="margin-left: 0; font-size: 9px; padding: 1px 4px; margin-right: 4px;">${train.restriction}</span>${desc}</div>`;
+        }
         umlaufTooltip.innerHTML = html;
         umlaufTooltip.style.display = 'block';
         moveUmlaufTooltip(e);
@@ -4018,6 +4045,44 @@ function closeFotoModal() {
     document.removeEventListener('keydown', handleModalKeydown);
     currentModalFotos = [];
 }
+// Sofortiger Hover-Tooltip für alle .restriction-tag Badges (ohne ?-Cursor und ohne Browser-Delay)
+(function initRestrictionTooltip() {
+    let rtEl = null;
+    function ensureEl() {
+        if (!rtEl) {
+            rtEl = document.createElement('div');
+            rtEl.id = 'restriction-tooltip';
+            rtEl.style.cssText = 'display:none; position:fixed; background:rgba(20,20,20,0.95); color:#fff; padding:6px 10px; border-radius:6px; font-size:12px; pointer-events:none; box-shadow:0 4px 10px rgba(0,0,0,0.3); z-index:3000; border:1px solid rgba(255,255,255,0.1); max-width:340px; line-height:1.35;';
+            document.body.appendChild(rtEl);
+        }
+        return rtEl;
+    }
+    function move(e) {
+        if (!rtEl || rtEl.style.display === 'none') return;
+        rtEl.style.left = Math.min(e.clientX + 12, window.innerWidth - rtEl.offsetWidth - 8) + 'px';
+        rtEl.style.top = Math.min(e.clientY + 12, window.innerHeight - rtEl.offsetHeight - 8) + 'px';
+    }
+    document.addEventListener('mouseover', (e) => {
+        const tag = e.target.closest && e.target.closest('.restriction-tag');
+        if (!tag) return;
+        if (tag.hasAttribute('title')) {
+            tag.dataset.tip = tag.getAttribute('title');
+            tag.removeAttribute('title');
+        }
+        const text = tag.dataset.tip || '';
+        if (!text) return;
+        const el = ensureEl();
+        el.innerHTML = `<span style="background:#fff; color:#222; padding:0 4px; border-radius:2px; font-weight:bold; font-size:10px; margin-right:6px;">${tag.textContent.trim()}</span>${text}`;
+        el.style.display = 'block';
+        move(e);
+    });
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseout', (e) => {
+        const tag = e.target.closest && e.target.closest('.restriction-tag');
+        if (!tag || !rtEl) return;
+        rtEl.style.display = 'none';
+    });
+})();
 </script>
 </body>
 </html>
