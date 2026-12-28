@@ -879,6 +879,12 @@
         } else {
             todayBtn.style.display = 'none';
             selectedDate = new Date(startDate.getTime());
+            // Falls der Fahrplanstart auf ein Wochenende/einen Feiertag fällt, den ersten Werktag wählen,
+            // damit auch Züge mit Verkehrstageschlüssel [A] sofort sichtbar sind.
+            while (selectedDate <= endDate && (selectedDate.getDay() === 0 || selectedDate.getDay() === 6 || isHoliday(selectedDate))) {
+                selectedDate.setDate(selectedDate.getDate() + 1);
+            }
+            if (selectedDate > endDate) selectedDate = new Date(startDate.getTime());
             isRealTimeSync = false;
         }
         
