@@ -879,6 +879,7 @@
         } else {
             todayBtn.style.display = 'none';
             selectedDate = new Date(startDate.getTime());
+            isRealTimeSync = false;
         }
         
         datePicker.min = `${startDate.getFullYear()}-${String(startDate.getMonth()+1).padStart(2,'0')}-${String(startDate.getDate()).padStart(2,'0')}`;
@@ -2195,13 +2196,15 @@
         const startTimeStr = train.times.find(t => t && t !== '-').replace(/[()]/g, '').split('/')[0].replace(':', '.');
         const endTimeStr = [...train.times].reverse().find(t => t && t !== '-').replace(/[()]/g, '').split('/').pop().replace(':', '.');
         
+        const colors = ['#e67e22', '#3498db', '#27ae60', '#9b59b6'];
         let umlaufBadge = "";
         if (window.zwlUmlaufGroups && window.zwlUmlaufGroups.length > 1) {
             const dIdx = fahrplanData.directions.indexOf(dir);
             const trainKey = `${dIdx}_${train.id}`;
             const gIdx = window.zwlUmlaufGroups.findIndex(g => g.includes(trainKey));
             if (gIdx !== -1) {
-                umlaufBadge = `<span style="float: right; background: #7f8c8d; color: white; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; margin-left: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.2);">Umlauf ${gIdx + 1}</span>`;
+                const badgeColor = colors[gIdx % colors.length];
+                umlaufBadge = `<span style="float: right; background: ${badgeColor}; color: white; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; margin-left: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.2);">Umlauf ${gIdx + 1}</span>`;
             }
         }
         
@@ -2623,14 +2626,83 @@
         });
 
         
-        const colors = ['#e67e22', '#3498db'];
+        const colors = ['#e67e22', '#3498db', '#27ae60', '#9b59b6'];
         const isSummerFahrplan = fahrplanData._prefix && fahrplanData._prefix.includes("Sommer");
-        
+
+        // Umläufe vorab berechnen, damit Züge im Bildfahrplan nach Umlauf (nicht nach Richtung) gefärbt werden
+        const preWestEvents = [];
+        const preDoberanEvents = [];
+        const allTrainKeys = [];
         fahrplanData.directions.forEach((dir, dIdx) => {
-            const dirColor = colors[dIdx];
-            
             dir.trains.forEach(train => {
                 if (!isTrainRunningToday(train.restriction, simTime)) return;
+                const points = getTrainPoints(dir, train, minMins, maxMins, standardStations);
+                if (points.length < 2) return;
+                const lastPoint = points[points.length - 1];
+                if (lastPoint.mins < nowMins && !showPast) return;
+                const tKey = `${dIdx}_${train.id}`;
+                allTrainKeys.push(tKey);
+                points.forEach(p => {
+                    if (p.mins < minMins || p.mins > maxMins) return;
+                    if (p.stationName === "Kühlungsborn West") {
+                        const type = (dir.stations.indexOf(p.stationName) === 0) ? 'dep' : 'arr';
+                        preWestEvents.push({ type, mins: p.mins, trainKey: tKey });
+                    } else if (p.stationName === "Bad Doberan Bahnhof") {
+                        const type = (dir.stations.indexOf(p.stationName) === 0) ? 'dep' : 'arr';
+                        preDoberanEvents.push({ type, mins: p.mins, trainKey: tKey });
+                    }
+                });
+            });
+        });
+        preWestEvents.sort((a, b) => a.mins - b.mins);
+        for (let i = 0; i < preWestEvents.length - 1; i++) {
+            if (preWestEvents[i].type === 'arr' && preWestEvents[i + 1].type === 'dep') {
+                umlaufEdges.push([preWestEvents[i].trainKey, preWestEvents[i + 1].trainKey]);
+            }
+        }
+        preDoberanEvents.sort((a, b) => a.mins - b.mins);
+        for (let i = 0; i < preDoberanEvents.length - 1; i++) {
+            if (preDoberanEvents[i].type === 'arr' && preDoberanEvents[i + 1].type === 'dep') {
+                umlaufEdges.push([preDoberanEvents[i].trainKey, preDoberanEvents[i + 1].trainKey]);
+            }
+        }
+        let remainingKeys = new Set(allTrainKeys);
+        const localGroups = [];
+        while (remainingKeys.size > 0) {
+            const startKey = remainingKeys.values().next().value;
+            const connected = getConnectedUmlaufTrains(startKey);
+            localGroups.push([...connected]);
+            connected.forEach(key => remainingKeys.delete(key));
+        }
+        function getUmlaufStartTime(groupKeys) {
+            let minTime = Infinity;
+            groupKeys.forEach(key => {
+                const [dIdx, tId] = key.split("_");
+                const dir = fahrplanData.directions[parseInt(dIdx)];
+                const train = dir.trains.find(t => t.id === tId);
+                if (train) {
+                    train.times.forEach(ts => {
+                        if (ts && ts !== '-') {
+                            const m = timeToMinutes(ts);
+                            if (m < minTime) minTime = m;
+                        }
+                    });
+                }
+            });
+            return minTime;
+        }
+        localGroups.sort((a, b) => getUmlaufStartTime(a) - getUmlaufStartTime(b));
+        window.zwlUmlaufGroups = localGroups;
+        const trainColorMap = {};
+        localGroups.forEach((groupKeys, gIdx) => {
+            const c = colors[gIdx % colors.length];
+            groupKeys.forEach(key => { trainColorMap[key] = c; });
+        });
+        
+        fahrplanData.directions.forEach((dir, dIdx) => {
+            dir.trains.forEach(train => {
+                if (!isTrainRunningToday(train.restriction, simTime)) return;
+                const dirColor = trainColorMap[`${dIdx}_${train.id}`] || colors[0];
                 
                 const points = getTrainPoints(dir, train, minMins, maxMins, standardStations);
                 if (points.length < 2) return;
@@ -3038,9 +3110,6 @@
                 const y1_out = y1 + (e1.slope || 0) * offsetX;
                 const y2_out = y2 + (e2.slope || 0) * offsetX;
                 
-                // Add relation to edges list
-                umlaufEdges.push([e1.trainKey, e2.trainKey]);
-                
                 const turnaroundLine = document.createElementNS("http://www.w3.org/2000/svg", "path");
                 const pathData = `M ${x} ${y1} L ${x + offsetX} ${y1_out} L ${x + offsetX} ${y2_out} L ${x} ${y2}`;
                 turnaroundLine.setAttribute("d", pathData);
@@ -3096,9 +3165,6 @@
                 const y1_out = y1 + (e1.slope || 0) * offsetX;
                 const y2_out = y2 + (e2.slope || 0) * offsetX;
                 
-                // Add relation to edges list
-                umlaufEdges.push([e1.trainKey, e2.trainKey]);
-                
                 const turnaroundLine = document.createElementNS("http://www.w3.org/2000/svg", "path");
                 const pathData = `M ${x} ${y1} L ${x + offsetX} ${y1_out} L ${x + offsetX} ${y2_out} L ${x} ${y2}`;
                 turnaroundLine.setAttribute("d", pathData);
@@ -3140,45 +3206,6 @@
                 svg.appendChild(turnaroundHover);
             }
         }
-        
-        // Build window.zwlUmlaufGroups
-        const allTrainKeys = [];
-        fahrplanData.directions.forEach((dir, dIdx) => {
-            dir.trains.forEach(t => {
-                if (isTrainRunningToday(t.restriction, simTime)) {
-                    allTrainKeys.push(`${dIdx}_${t.id}`);
-                }
-            });
-        });
-        
-        let remainingKeys = new Set(allTrainKeys);
-        const localGroups = [];
-        while (remainingKeys.size > 0) {
-            const startKey = remainingKeys.values().next().value;
-            const connected = getConnectedUmlaufTrains(startKey);
-            localGroups.push([...connected]);
-            connected.forEach(key => remainingKeys.delete(key));
-        }
-        
-        function getUmlaufStartTime(groupKeys) {
-            let minTime = Infinity;
-            groupKeys.forEach(key => {
-                const [dIdx, tId] = key.split("_");
-                const dir = fahrplanData.directions[parseInt(dIdx)];
-                const train = dir.trains.find(t => t.id === tId);
-                if (train) {
-                    train.times.forEach(ts => {
-                        if (ts && ts !== '-') {
-                            const m = timeToMinutes(ts);
-                            if (m < minTime) minTime = m;
-                        }
-                    });
-                }
-            });
-            return minTime;
-        }
-        localGroups.sort((a, b) => getUmlaufStartTime(a) - getUmlaufStartTime(b));
-        window.zwlUmlaufGroups = localGroups;
         
         // Dynamisch den Tab-Button-Text anpassen
         const tabBtn = document.getElementById('umlauf-tab-btn');
@@ -3383,8 +3410,10 @@
         const train = dir.trains.find(t => t.id === trainId);
         if (!train) return;
         
-        const colors = ['#e67e22', '#3498db']; 
-        const dirColor = colors[dIdx];
+        const colors = ['#e67e22', '#3498db', '#27ae60', '#9b59b6'];
+        const trainKey = `${dIdx}_${trainId}`;
+        const gIdx = window.zwlUmlaufGroups ? window.zwlUmlaufGroups.findIndex(g => g.includes(trainKey)) : -1;
+        const dirColor = colors[gIdx !== -1 ? gIdx % colors.length : 0];
         
         umlaufTooltip.style.cssText = `
             position: absolute;
@@ -3493,10 +3522,11 @@
             return;
         }
         
-        const dirColors = ['#e67e22', '#3498db'];
+        const umlaufColors = ['#e67e22', '#3498db', '#27ae60', '#9b59b6'];
         let umlaufDataList = [];
         
         window.zwlUmlaufGroups.forEach((groupKeys, gIdx) => {
+            const umlaufColor = umlaufColors[gIdx % umlaufColors.length];
             let fahrten = [];
             
             groupKeys.forEach(key => {
@@ -3536,7 +3566,7 @@
                         fahrten.push({
                             trainId: train.id,
                             dIdx,
-                            dirColor: dirColors[dIdx],
+                            dirColor: umlaufColor,
                             from: dir.stations[firstIdx],
                             to: dir.stations[lastIdx],
                             depTimeStr,
